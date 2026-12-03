@@ -409,6 +409,60 @@ TEST_CASE("Zip extraction iterator buffer ownership")
     CHECK(allocator.invalid_frees == 0);
 }
 
+TEST_CASE("Zip extraction iterator stops on a truncated deflate stream")
+{
+    /* The entry's deflate stream is cut in half, so it ends before the final
+     * block. Reading it must fail rather than wait for input that never comes;
+     * with an in-memory archive this used to loop forever. */
+    const bool memory_reader = GENERATE(false, true);
+    CAPTURE(memory_reader);
+
+    std::string contents;
+    for (int i = 0; i < 2000; i++)
+        contents += std::to_string(i * 7919 % 1000) + " ";
+
+    size_t deflated_size = 0;
+    void *deflated = tdefl_compress_mem_to_heap(contents.data(), contents.size(), &deflated_size, TDEFL_DEFAULT_MAX_PROBES);
+    REQUIRE(deflated != nullptr);
+    std::unique_ptr<void, decltype(&mz_free)> deflated_owner(deflated, mz_free);
+    REQUIRE(deflated_size > 16);
+
+    mz_zip_archive writer = {};
+    REQUIRE(mz_zip_writer_init_heap(&writer, 0, 0));
+    REQUIRE(mz_zip_writer_add_mem_ex(&writer, "test.txt", deflated, deflated_size / 2, nullptr, 0,
+                                     MZ_DEFAULT_LEVEL | MZ_ZIP_FLAG_COMPRESSED_DATA, contents.size(),
+                                     (mz_uint32)mz_crc32(MZ_CRC32_INIT, (const unsigned char *)contents.data(), contents.size())));
+    void *archive = nullptr;
+    size_t archive_size = 0;
+    REQUIRE(mz_zip_writer_finalize_heap_archive(&writer, &archive, &archive_size));
+    REQUIRE(mz_zip_writer_end(&writer));
+    std::unique_ptr<void, decltype(&mz_free)> archive_owner(archive, mz_free);
+    std::string_view archive_view(static_cast<const char *>(archive), archive_size);
+
+    mz_zip_archive reader = {};
+    if (memory_reader)
+        REQUIRE(mz_zip_reader_init_mem(&reader, archive, archive_size, 0));
+    else
+    {
+        reader.m_pIO_opaque = &archive_view;
+        reader.m_pRead = [](void *opaque, mz_uint64 offset, void *buf, size_t size) -> size_t {
+            const auto &view = *static_cast<std::string_view *>(opaque);
+            if (offset > view.size() || size > view.size() - offset)
+                return 0;
+            memcpy(buf, view.data() + offset, size);
+            return size;
+        };
+        REQUIRE(mz_zip_reader_init(&reader, archive_size, 0));
+    }
+
+    auto *iter = mz_zip_reader_extract_iter_new(&reader, 0, 0);
+    REQUIRE(iter != nullptr);
+    std::string extracted(contents.size(), '\0');
+    CHECK(mz_zip_reader_extract_iter_read(iter, extracted.data(), extracted.size()) < contents.size());
+    CHECK_FALSE(mz_zip_reader_extract_iter_free(iter));
+    CHECK(mz_zip_reader_end(&reader));
+}
+
 TEST_CASE("Zip reader zip64 local header offset out of bounds")
 {
     /* A central directory entry whose 32-bit comp/uncomp/local-header-offset
