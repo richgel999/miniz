@@ -2069,7 +2069,15 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         {
             pState->pRead_buf = (mz_uint8 *)pZip->m_pState->m_pMem + pState->cur_file_ofs;
             pState->read_buf_size = pState->read_buf_avail = pState->file_stat.m_comp_size;
-            pState->comp_remaining = pState->file_stat.m_comp_size;
+            /* comp_remaining counts the bytes still to be copied out when the data is
+             * returned as is. When it is inflated, all the input is already in
+             * read_buf_avail, so none is left to read. Leaving it nonzero would tell
+             * tinfl to expect more input, and a truncated stream would loop forever
+             * in mz_zip_reader_extract_iter_read. */
+            if ((flags & MZ_ZIP_FLAG_COMPRESSED_DATA) || (!pState->file_stat.m_method))
+                pState->comp_remaining = pState->file_stat.m_comp_size;
+            else
+                pState->comp_remaining = 0;
         }
         else
         {
