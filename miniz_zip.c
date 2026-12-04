@@ -3215,6 +3215,10 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
                 return mz_zip_set_error(pZip, MZ_ZIP_FILE_TOO_LARGE);
         }
 
+        /* The extra field length is stored in a 16-bit header field. */
+        if (user_extra_data_len > (mz_uint)(MZ_UINT16_MAX - extra_size))
+            return mz_zip_set_error(pZip, MZ_ZIP_INVALID_PARAMETER);
+
         /* miniz doesn't support central dirs >= MZ_UINT32_MAX bytes yet */
         if (((mz_uint64)pState->m_central_dir.m_size + MZ_ZIP_CENTRAL_DIR_HEADER_SIZE + filename_size + extra_size + user_extra_data_len + comment_size) >= MZ_UINT32_MAX)
             return mz_zip_set_error(pZip, MZ_ZIP_UNSUPPORTED_CDIR_SIZE);
@@ -3308,7 +3312,11 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         level = level_and_flags & 0xF;
         store_data_uncompressed = ((!level) || (level_and_flags & MZ_ZIP_FLAG_COMPRESSED_DATA));
 
-        if ((!pZip) || (!pZip->m_pState) || (pZip->m_zip_mode != MZ_ZIP_MODE_WRITING) || ((buf_size) && (!pBuf)) || (!pArchive_name) || ((comment_size) && (!pComment)) || (level > MZ_UBER_COMPRESSION))
+        if ((!pZip) || (!pZip->m_pState) || (pZip->m_zip_mode != MZ_ZIP_MODE_WRITING) || ((buf_size) && (!pBuf)) || (!pArchive_name) || ((comment_size) && (!pComment)) || ((user_extra_data_len) && (!user_extra_data)) || ((user_extra_data_central_len) && (!user_extra_data_central)) || (level > MZ_UBER_COMPRESSION))
+            return mz_zip_set_error(pZip, MZ_ZIP_INVALID_PARAMETER);
+
+        /* The extra field lengths are stored in 16-bit header fields. */
+        if ((user_extra_data_len > MZ_UINT16_MAX) || (user_extra_data_central_len > MZ_UINT16_MAX))
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_PARAMETER);
 
         pState = pZip->m_pState;
@@ -3432,6 +3440,12 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
                 pExtra_data = extra_data;
                 extra_size = mz_zip_writer_create_zip64_extra_data(extra_data, (uncomp_size >= MZ_UINT32_MAX) ? &uncomp_size : NULL,
                                                                    (uncomp_size >= MZ_UINT32_MAX) ? &comp_size : NULL, (local_dir_header_ofs >= MZ_UINT32_MAX) ? &local_dir_header_ofs : NULL);
+            }
+
+            if (user_extra_data_len > MZ_UINT16_MAX - extra_size)
+            {
+                pZip->m_pFree(pZip->m_pAlloc_opaque, pComp);
+                return mz_zip_set_error(pZip, MZ_ZIP_INVALID_PARAMETER);
             }
 
             if (!mz_zip_writer_create_local_dir_header(pZip, local_dir_header, (mz_uint16)archive_name_size, (mz_uint16)(extra_size + user_extra_data_len), 0, 0, 0, method, bit_flags, dos_time, dos_date))
@@ -3590,7 +3604,11 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
             gen_flags |= MZ_ZIP_GENERAL_PURPOSE_BIT_FLAG_UTF8;
 
         /* Sanity checks */
-        if ((!pZip) || (!pZip->m_pState) || (pZip->m_zip_mode != MZ_ZIP_MODE_WRITING) || (!pArchive_name) || ((comment_size) && (!pComment)) || (level > MZ_UBER_COMPRESSION))
+        if ((!pZip) || (!pZip->m_pState) || (pZip->m_zip_mode != MZ_ZIP_MODE_WRITING) || (!pArchive_name) || ((comment_size) && (!pComment)) || ((user_extra_data_len) && (!user_extra_data)) || ((user_extra_data_central_len) && (!user_extra_data_central)) || (level > MZ_UBER_COMPRESSION))
+            return mz_zip_set_error(pZip, MZ_ZIP_INVALID_PARAMETER);
+
+        /* The extra field lengths are stored in 16-bit header fields. */
+        if ((user_extra_data_len > MZ_UINT16_MAX) || (user_extra_data_central_len > MZ_UINT16_MAX))
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_PARAMETER);
 
         pState = pZip->m_pState;
@@ -3688,6 +3706,9 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
                                                                        NULL,
                                                                        (local_dir_header_ofs >= MZ_UINT32_MAX) ? &local_dir_header_ofs : NULL);
             }
+
+            if (user_extra_data_len > MZ_UINT16_MAX - extra_size)
+                return mz_zip_set_error(pZip, MZ_ZIP_INVALID_PARAMETER);
 
             if (!mz_zip_writer_create_local_dir_header(pZip, local_dir_header, (mz_uint16)archive_name_size, (mz_uint16)(extra_size + user_extra_data_len), 0, 0, 0, method, gen_flags, dos_time, dos_date))
                 return mz_zip_set_error(pZip, MZ_ZIP_INTERNAL_ERROR);
