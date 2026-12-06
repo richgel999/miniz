@@ -513,6 +513,12 @@ extern "C"
                     if ((counter &= 511) == 256)
                         break;
 
+                    /* Symbols 286 and 287 exist only to pad the fixed Huffman code to 288 entries and never appear in valid data (RFC 1951 3.2.6). They index the two trailing zero slots of s_length_base/s_length_extra, which would silently decode as a zero-length match, so reject them like the invalid distance codes below. */
+                    if (counter > 285)
+                    {
+                        TINFL_CR_RETURN_FOREVER(55, TINFL_STATUS_FAILED);
+                    }
+
                     num_extra = s_length_extra[counter - 257];
                     counter = s_length_base[counter - 257];
                     if (num_extra)
