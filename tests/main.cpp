@@ -527,6 +527,16 @@ TEST_CASE("Tinfl / tdefl tests")
     }
 }
 
+TEST_CASE("Tinfl rejects invalid length symbols 286 and 287")
+{
+    /* One fixed-Huffman block: literal 'A', length symbol 286 (illegal per RFC 1951 3.2.6), a distance code, then 'B', 'C', end of block. */
+    const mz_uint8 stream[] = { 0x73, 0x1c, 0x03, 0x4e, 0xce, 0x00 };
+    mz_uint8 out[64];
+
+    size_t n = tinfl_decompress_mem_to_mem(out, sizeof(out), stream, sizeof(stream), 0);
+    REQUIRE(n == TINFL_DECOMPRESS_MEM_TO_MEM_FAILED);
+}
+
 namespace
 {
     struct PngChunk
