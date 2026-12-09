@@ -101,6 +101,144 @@ TEST_CASE("ZIP writer reports data descriptor write failures")
         REQUIRE(end_result);
     }
 }
+
+static size_t discard_write(void *opaque, mz_uint64 file_ofs, const void *buffer, size_t size)
+{
+    (void)opaque;
+    (void)file_ofs;
+    (void)buffer;
+    return size;
+}
+
+/* A single extra field record (header ID, data size, data) that is total_size bytes long. */
+static std::vector<char> make_extra_field(size_t total_size)
+{
+    std::vector<char> extra(total_size, 'x');
+    const size_t data_size = total_size - 4;
+    extra[0] = 0x34;
+    extra[1] = 0x12;
+    extra[2] = static_cast<char>(data_size & 0xFF);
+    extra[3] = static_cast<char>((data_size >> 8) & 0xFF);
+    return extra;
+}
+
+TEST_CASE("ZIP writer validates user extra data")
+{
+    const mz_uint8 contents[] = "contents";
+    const size_t contents_size = sizeof(contents) - 1;
+    read_context input = {contents, contents_size};
+
+    SECTION("NULL extra data with a nonzero length is rejected")
+    {
+        mz_zip_archive zip = {};
+        REQUIRE(mz_zip_writer_init_heap(&zip, 0, 0));
+
+        REQUIRE_FALSE(mz_zip_writer_add_mem_ex_v2(&zip, "local.txt", contents, contents_size, nullptr, 0, MZ_DEFAULT_COMPRESSION, 0, 0, nullptr,
+                                                  nullptr, 16, nullptr, 0));
+        REQUIRE(mz_zip_get_last_error(&zip) == MZ_ZIP_INVALID_PARAMETER);
+        REQUIRE_FALSE(mz_zip_writer_add_mem_ex_v2(&zip, "central.txt", contents, contents_size, nullptr, 0, MZ_DEFAULT_COMPRESSION, 0, 0, nullptr,
+                                                  nullptr, 0, nullptr, 16));
+        REQUIRE(mz_zip_get_last_error(&zip) == MZ_ZIP_INVALID_PARAMETER);
+        REQUIRE_FALSE(mz_zip_writer_add_read_buf_callback(&zip, "local.txt", read_data, &input, input.size, nullptr, nullptr, 0, MZ_DEFAULT_COMPRESSION,
+                                                          nullptr, 16, nullptr, 0));
+        REQUIRE(mz_zip_get_last_error(&zip) == MZ_ZIP_INVALID_PARAMETER);
+        REQUIRE_FALSE(mz_zip_writer_add_read_buf_callback(&zip, "central.txt", read_data, &input, input.size, nullptr, nullptr, 0, MZ_DEFAULT_COMPRESSION,
+                                                          nullptr, 0, nullptr, 16));
+        REQUIRE(mz_zip_get_last_error(&zip) == MZ_ZIP_INVALID_PARAMETER);
+
+        REQUIRE(zip.m_total_files == 0);
+        REQUIRE(mz_zip_writer_end(&zip));
+    }
+
+    SECTION("Extra data longer than 65535 bytes is rejected")
+    {
+        const std::vector<char> extra(70000, 'x');
+        mz_zip_archive zip = {};
+        REQUIRE(mz_zip_writer_init_heap(&zip, 0, 0));
+
+        REQUIRE_FALSE(mz_zip_writer_add_mem_ex_v2(&zip, "local.txt", contents, contents_size, nullptr, 0, MZ_DEFAULT_COMPRESSION, 0, 0, nullptr,
+                                                  extra.data(), (mz_uint)extra.size(), nullptr, 0));
+        REQUIRE(mz_zip_get_last_error(&zip) == MZ_ZIP_INVALID_PARAMETER);
+        REQUIRE_FALSE(mz_zip_writer_add_mem_ex_v2(&zip, "central.txt", contents, contents_size, nullptr, 0, MZ_DEFAULT_COMPRESSION, 0, 0, nullptr,
+                                                  nullptr, 0, extra.data(), (mz_uint)extra.size()));
+        REQUIRE(mz_zip_get_last_error(&zip) == MZ_ZIP_INVALID_PARAMETER);
+        REQUIRE_FALSE(mz_zip_writer_add_read_buf_callback(&zip, "local.txt", read_data, &input, input.size, nullptr, nullptr, 0, MZ_DEFAULT_COMPRESSION,
+                                                          extra.data(), (mz_uint)extra.size(), nullptr, 0));
+        REQUIRE(mz_zip_get_last_error(&zip) == MZ_ZIP_INVALID_PARAMETER);
+        REQUIRE_FALSE(mz_zip_writer_add_read_buf_callback(&zip, "central.txt", read_data, &input, input.size, nullptr, nullptr, 0, MZ_DEFAULT_COMPRESSION,
+                                                          nullptr, 0, extra.data(), (mz_uint)extra.size()));
+        REQUIRE(mz_zip_get_last_error(&zip) == MZ_ZIP_INVALID_PARAMETER);
+
+        REQUIRE(zip.m_total_files == 0);
+        REQUIRE(mz_zip_writer_end(&zip));
+    }
+
+    SECTION("Extra data of exactly 65535 bytes is written and read back")
+    {
+        const std::vector<char> extra = make_extra_field(MZ_UINT16_MAX);
+        mz_zip_archive zip = {};
+        REQUIRE(mz_zip_writer_init_heap(&zip, 0, 0));
+
+        REQUIRE(mz_zip_writer_add_mem_ex_v2(&zip, "mem.txt", contents, contents_size, nullptr, 0, MZ_DEFAULT_COMPRESSION, 0, 0, nullptr,
+                                            extra.data(), (mz_uint)extra.size(), extra.data(), (mz_uint)extra.size()));
+        REQUIRE(mz_zip_writer_add_read_buf_callback(&zip, "callback.txt", read_data, &input, input.size, nullptr, nullptr, 0, MZ_DEFAULT_COMPRESSION,
+                                                    extra.data(), (mz_uint)extra.size(), extra.data(), (mz_uint)extra.size()));
+
+        void *archive = nullptr;
+        size_t archive_size = 0;
+        REQUIRE(mz_zip_writer_finalize_heap_archive(&zip, &archive, &archive_size));
+        REQUIRE(mz_zip_writer_end(&zip));
+        std::unique_ptr<void, decltype(&mz_free)> archive_owner(archive, mz_free);
+
+        mz_zip_archive reader = {};
+        REQUIRE(mz_zip_reader_init_mem(&reader, archive, archive_size, 0));
+        REQUIRE(mz_zip_reader_get_num_files(&reader) == 2);
+        REQUIRE(mz_zip_validate_archive(&reader, 0));
+        for (mz_uint i = 0; i < 2; ++i)
+        {
+            size_t out_size = 0;
+            void *p = mz_zip_reader_extract_to_heap(&reader, i, &out_size, 0);
+            REQUIRE(p != nullptr);
+            std::unique_ptr<void, decltype(&mz_free)> p_owner(p, mz_free);
+            REQUIRE(out_size == contents_size);
+            REQUIRE(memcmp(p, contents, contents_size) == 0);
+        }
+        REQUIRE(mz_zip_reader_end(&reader));
+    }
+
+    SECTION("The zip64 extra field counts towards the 65535 byte limit")
+    {
+        /* Past 4 GiB every local header gets a 12 byte zip64 extra field (header plus 64-bit offset), in both directories. */
+        const mz_uint zip64_extra_size = 12;
+        const std::vector<char> extra = make_extra_field(MZ_UINT16_MAX - zip64_extra_size);
+        const std::vector<char> too_long = make_extra_field(MZ_UINT16_MAX - zip64_extra_size + 1);
+        mz_zip_archive zip = {};
+        zip.m_pWrite = discard_write;
+        REQUIRE(mz_zip_writer_init_v2(&zip, (mz_uint64)5 << 30, MZ_ZIP_FLAG_WRITE_ZIP64));
+
+        REQUIRE(mz_zip_writer_add_mem_ex_v2(&zip, "local.txt", contents, contents_size, nullptr, 0, MZ_DEFAULT_COMPRESSION, 0, 0, nullptr,
+                                            extra.data(), (mz_uint)extra.size(), nullptr, 0));
+        REQUIRE(mz_zip_writer_add_mem_ex_v2(&zip, "central.txt", contents, contents_size, nullptr, 0, MZ_DEFAULT_COMPRESSION, 0, 0, nullptr,
+                                            nullptr, 0, extra.data(), (mz_uint)extra.size()));
+        REQUIRE(zip.m_total_files == 2);
+
+        REQUIRE_FALSE(mz_zip_writer_add_mem_ex_v2(&zip, "local.txt", contents, contents_size, nullptr, 0, MZ_DEFAULT_COMPRESSION, 0, 0, nullptr,
+                                                  too_long.data(), (mz_uint)too_long.size(), nullptr, 0));
+        REQUIRE(mz_zip_get_last_error(&zip) == MZ_ZIP_INVALID_PARAMETER);
+        REQUIRE_FALSE(mz_zip_writer_add_mem_ex_v2(&zip, "central.txt", contents, contents_size, nullptr, 0, MZ_DEFAULT_COMPRESSION, 0, 0, nullptr,
+                                                  nullptr, 0, too_long.data(), (mz_uint)too_long.size()));
+        REQUIRE(mz_zip_get_last_error(&zip) == MZ_ZIP_INVALID_PARAMETER);
+        REQUIRE_FALSE(mz_zip_writer_add_read_buf_callback(&zip, "local.txt", read_data, &input, input.size, nullptr, nullptr, 0, MZ_DEFAULT_COMPRESSION,
+                                                          too_long.data(), (mz_uint)too_long.size(), nullptr, 0));
+        REQUIRE(mz_zip_get_last_error(&zip) == MZ_ZIP_INVALID_PARAMETER);
+        REQUIRE_FALSE(mz_zip_writer_add_read_buf_callback(&zip, "central.txt", read_data, &input, input.size, nullptr, nullptr, 0, MZ_DEFAULT_COMPRESSION,
+                                                          nullptr, 0, too_long.data(), (mz_uint)too_long.size()));
+        REQUIRE(mz_zip_get_last_error(&zip) == MZ_ZIP_INVALID_PARAMETER);
+
+        REQUIRE(zip.m_total_files == 2);
+        REQUIRE(mz_zip_writer_end(&zip));
+    }
+}
 #endif
 
 #ifndef MINIZ_NO_STDIO
