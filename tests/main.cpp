@@ -481,6 +481,61 @@ TEST_CASE("Zip reader zip64 local header offset in archive under 4 GiB")
     mz_zip_reader_end(&zip);
 }
 
+static size_t discard_written_bytes(void *opaque, mz_uint64 file_ofs, const void *buffer, size_t size)
+{
+    (void)opaque;
+    (void)file_ofs;
+    (void)buffer;
+    return size;
+}
+
+TEST_CASE("Zip reader zip64 compressed size wraps the archive bounds check")
+{
+    /* An entry whose central directory compressed size is the 0xFFFFFFFF zip64
+     * placeholder, so the real 64-bit size comes from the zip64
+     * extended-information extra field.  That field reports 2^64 - 112, and the
+     * entry's data starts at offset 112, so adding the two wraps to 0 and the
+     * check that the compressed data lies inside the archive passes.  For an
+     * archive in memory the inflater is then handed pMem + 112 with that size as
+     * its input length and reads past the end of the buffer.  Nothing bounds the
+     * zip64 size earlier: the central directory only range-checks an entry whose
+     * 32-bit compressed size is not the placeholder.  All four entry points that
+     * walk an entry's compressed data must reject it. */
+    static const unsigned char archive[] = {
+        0x50, 0x4b, 0x01, 0x02, 0x14, 0x00, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00,
+        0x00, 0x00, 0x21, 0x50, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff,
+        0x40, 0x00, 0x00, 0x00, 0x01, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x51, 0x00, 0x00, 0x00, 0x61, 0x01,
+        0x00, 0x08, 0x00, 0x90, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x50,
+        0x4b, 0x05, 0x06, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x3b,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x50, 0x4b, 0x03,
+        0x04, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x21, 0x50, 0x00,
+        0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x40, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x61, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00,
+        0xff, 0xff, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0xff, 0xff,
+        0x00, 0x00, 0x00, 0xff, 0xff,
+    };
+
+    mz_zip_archive zip = {};
+    REQUIRE(mz_zip_reader_init_mem(&zip, archive, sizeof(archive), 0));
+    REQUIRE(mz_zip_reader_get_num_files(&zip) == 1);
+
+    size_t out_size = 0;
+    REQUIRE(mz_zip_reader_extract_to_heap(&zip, 0, &out_size, 0) == nullptr);
+    REQUIRE(zip.m_last_error == MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
+
+    REQUIRE(!mz_zip_reader_extract_to_callback(&zip, 0, discard_written_bytes, nullptr, 0));
+    REQUIRE(zip.m_last_error == MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
+
+    REQUIRE(mz_zip_reader_extract_iter_new(&zip, 0, 0) == nullptr);
+    REQUIRE(zip.m_last_error == MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
+
+    REQUIRE(!mz_zip_validate_file(&zip, 0, 0));
+    REQUIRE(zip.m_last_error == MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
+
+    mz_zip_reader_end(&zip);
+}
+
 TEST_CASE("Tinfl / tdefl tests")
 {
     SECTION("simple_test1")
