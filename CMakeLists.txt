@@ -332,6 +332,11 @@ if(BUILD_TESTS)
     message(STATUS "libpng found, enabling libpng PNG round-trip tests")
     target_sources(catch_tests PRIVATE tests/png_libpng_tests.cpp)
     target_link_libraries(catch_tests PNG::PNG)
+    if(BUILD_HEADER_ONLY)
+      # main.cpp already provides the implementation from the amalgamated header.
+      set_property(SOURCE tests/png_libpng_tests.cpp APPEND PROPERTY
+                   COMPILE_DEFINITIONS MINIZ_HEADER_FILE_ONLY)
+    endif()
   else()
     message(STATUS "libpng not found, skipping libpng PNG round-trip tests")
   endif()

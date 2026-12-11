@@ -1,6 +1,5 @@
 #include "catch_amalgamated.hpp"
-#include "../miniz.h"
-#include "miniz_zip.h"
+#include "miniz.h"
 #include <assert.h>
 #include <string>
 #include <vector>
