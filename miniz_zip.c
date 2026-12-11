@@ -1603,7 +1603,7 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
         cur_file_ofs += (mz_uint64)(MZ_ZIP_LOCAL_DIR_HEADER_SIZE) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-        if ((cur_file_ofs + file_stat.m_comp_size) > pZip->m_archive_size)
+        if ((file_stat.m_comp_size > pZip->m_archive_size) || (cur_file_ofs > (pZip->m_archive_size - file_stat.m_comp_size)))
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
         if ((flags & MZ_ZIP_FLAG_COMPRESSED_DATA) || (!file_stat.m_method))
@@ -1815,7 +1815,7 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
         cur_file_ofs += (mz_uint64)(MZ_ZIP_LOCAL_DIR_HEADER_SIZE) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-        if ((cur_file_ofs + file_stat.m_comp_size) > pZip->m_archive_size)
+        if ((file_stat.m_comp_size > pZip->m_archive_size) || (cur_file_ofs > (pZip->m_archive_size - file_stat.m_comp_size)))
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
         /* Decompress the file either directly from memory or from a file input buffer. */
@@ -2057,7 +2057,7 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         }
 
         pState->cur_file_ofs += (mz_uint64)(MZ_ZIP_LOCAL_DIR_HEADER_SIZE) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-        if ((pState->cur_file_ofs + pState->file_stat.m_comp_size) > pZip->m_archive_size)
+        if ((pState->file_stat.m_comp_size > pZip->m_archive_size) || (pState->cur_file_ofs > (pZip->m_archive_size - pState->file_stat.m_comp_size)))
         {
             mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
             pZip->m_pFree(pZip->m_pAlloc_opaque, pState);
@@ -2430,7 +2430,7 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         if (local_header_filename_len != strlen(file_stat.m_filename))
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
-        if ((local_header_ofs + MZ_ZIP_LOCAL_DIR_HEADER_SIZE + local_header_filename_len + local_header_extra_len + file_stat.m_comp_size) > pZip->m_archive_size)
+        if ((file_stat.m_comp_size > pZip->m_archive_size) || ((local_header_ofs + MZ_ZIP_LOCAL_DIR_HEADER_SIZE + local_header_filename_len + local_header_extra_len) > (pZip->m_archive_size - file_stat.m_comp_size)))
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
         if (!mz_zip_array_resize(pZip, &file_data_array, MZ_MAX(local_header_filename_len, local_header_extra_len), MZ_FALSE))
