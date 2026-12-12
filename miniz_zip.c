@@ -2202,6 +2202,8 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
                     pState->status = tinfl_decompress(&pState->inflator, (const mz_uint8 *)pState->pRead_buf + pState->read_buf_ofs, &in_buf_size, (mz_uint8 *)pState->pWrite_buf, pWrite_buf_cur, &out_buf_size, pState->comp_remaining ? TINFL_FLAG_HAS_MORE_INPUT : 0);
                     pState->read_buf_avail -= in_buf_size;
                     pState->read_buf_ofs += in_buf_size;
+                    if (pState->pZip->m_pState->m_pMem)
+                        pState->comp_remaining -= in_buf_size;
 
                     /* Update current output block size remaining */
                     pState->out_blk_remain = out_buf_size;

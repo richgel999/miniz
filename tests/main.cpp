@@ -409,6 +409,47 @@ TEST_CASE("Zip extraction iterator buffer ownership")
     CHECK(allocator.invalid_frees == 0);
 }
 
+TEST_CASE("Zip extraction iterator stops on truncated deflate data in memory")
+{
+    std::string contents(4000, '\0');
+    for (size_t i = 0; i < contents.size(); i++)
+        contents[i] = static_cast<char>(i * 7 + (i >> 3) * 13);
+
+    mz_zip_archive writer = {};
+    REQUIRE(mz_zip_writer_init_heap(&writer, 0, 0));
+    REQUIRE(mz_zip_writer_add_mem(&writer, "test.bin", contents.data(), contents.size(), MZ_BEST_COMPRESSION));
+    void *archive = nullptr;
+    size_t archive_size = 0;
+    REQUIRE(mz_zip_writer_finalize_heap_archive(&writer, &archive, &archive_size));
+    REQUIRE(mz_zip_writer_end(&writer));
+    std::unique_ptr<void, decltype(&mz_free)> archive_owner(archive, mz_free);
+
+    // Shrink the compressed size in the central directory header so the deflate stream is cut short.
+    auto *bytes = static_cast<mz_uint8 *>(archive);
+    size_t header_ofs = 0;
+    while (header_ofs + 24 < archive_size && memcmp(bytes + header_ofs, "PK\1\2", 4) != 0)
+        header_ofs++;
+    REQUIRE(header_ofs + 24 < archive_size);
+    mz_uint32 comp_size = MZ_READ_LE32(bytes + header_ofs + 20);
+    REQUIRE(comp_size > 100);
+    comp_size -= 100;
+    for (int i = 0; i < 4; i++)
+        bytes[header_ofs + 20 + i] = static_cast<mz_uint8>(comp_size >> (8 * i));
+
+    mz_zip_archive reader = {};
+    REQUIRE(mz_zip_reader_init_mem(&reader, archive, archive_size, 0));
+    auto *iter = mz_zip_reader_extract_iter_new(&reader, 0, 0);
+    REQUIRE(iter != nullptr);
+    std::string extracted(contents.size(), '\0');
+    size_t total = 0;
+    size_t got;
+    while ((got = mz_zip_reader_extract_iter_read(iter, extracted.data() + total, extracted.size() - total)) > 0)
+        total += got;
+    CHECK(total < contents.size());
+    CHECK(!mz_zip_reader_extract_iter_free(iter));
+    CHECK(mz_zip_reader_end(&reader));
+}
+
 TEST_CASE("Zip reader zip64 local header offset out of bounds")
 {
     /* A central directory entry whose 32-bit comp/uncomp/local-header-offset
