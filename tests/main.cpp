@@ -481,6 +481,13 @@ TEST_CASE("Zip reader zip64 local header offset in archive under 4 GiB")
     mz_zip_reader_end(&zip);
 }
 
+TEST_CASE("Checksums return their initial value for a null buffer")
+{
+    CHECK(mz_adler32(0x1234, nullptr, 0) == MZ_ADLER32_INIT);
+    CHECK(mz_crc32(0x1234, nullptr, 0) == MZ_CRC32_INIT);
+    CHECK(mz_crc32(0x1234, nullptr, 16) == MZ_CRC32_INIT);
+}
+
 TEST_CASE("Tinfl / tdefl tests")
 {
     SECTION("simple_test1")
