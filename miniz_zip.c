@@ -2535,6 +2535,13 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
             {
                 comp_size = MZ_READ_LE64(pSrc + sizeof(mz_uint32));
                 uncomp_size = MZ_READ_LE64(pSrc + sizeof(mz_uint32) + sizeof(mz_uint64));
+
+                /* Without a zip64 extra field in the local header the descriptor can still use 32-bit sizes. */
+                if ((!found_zip64_ext_data_in_ldir) && ((comp_size != file_stat.m_comp_size) || (uncomp_size != file_stat.m_uncomp_size)))
+                {
+                    comp_size = MZ_READ_LE32(pSrc + sizeof(mz_uint32));
+                    uncomp_size = MZ_READ_LE32(pSrc + sizeof(mz_uint32) + sizeof(mz_uint32));
+                }
             }
             else
             {

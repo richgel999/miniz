@@ -481,6 +481,27 @@ TEST_CASE("Zip reader zip64 local header offset in archive under 4 GiB")
     mz_zip_reader_end(&zip);
 }
 
+TEST_CASE("Validate accepts a zip64 archive with a 32-bit data descriptor")
+{
+    std::string contents(9000, '\0');
+    for (size_t i = 0; i < contents.size(); i++)
+        contents[i] = static_cast<char>(i % 251);
+
+    mz_zip_archive writer = {};
+    REQUIRE(mz_zip_writer_init_heap_v2(&writer, 0, 0, MZ_ZIP_FLAG_WRITE_ZIP64));
+    REQUIRE(mz_zip_writer_add_mem(&writer, "test.bin", contents.data(), contents.size(), 6));
+    void *archive = nullptr;
+    size_t archive_size = 0;
+    REQUIRE(mz_zip_writer_finalize_heap_archive(&writer, &archive, &archive_size));
+    REQUIRE(mz_zip_writer_end(&writer));
+    std::unique_ptr<void, decltype(&mz_free)> archive_owner(archive, mz_free);
+
+    mz_zip_archive reader = {};
+    REQUIRE(mz_zip_reader_init_mem(&reader, archive, archive_size, 0));
+    CHECK(mz_zip_validate_archive(&reader, 0));
+    CHECK(mz_zip_reader_end(&reader));
+}
+
 TEST_CASE("Tinfl / tdefl tests")
 {
     SECTION("simple_test1")
