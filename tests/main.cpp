@@ -481,6 +481,101 @@ TEST_CASE("Zip reader zip64 local header offset in archive under 4 GiB")
     mz_zip_reader_end(&zip);
 }
 
+TEST_CASE("Zip reader reports decompression failures")
+{
+    const bool memory_reader = GENERATE(false, true);
+    CAPTURE(memory_reader);
+
+    std::string contents(4000, '\0');
+    for (size_t i = 0; i < contents.size(); i++)
+        contents[i] = static_cast<char>(i * 7 + (i >> 3) * 13);
+
+    mz_zip_archive writer = {};
+    REQUIRE(mz_zip_writer_init_heap(&writer, 0, 0));
+    REQUIRE(mz_zip_writer_add_mem(&writer, "test.bin", contents.data(), contents.size(), MZ_BEST_COMPRESSION));
+    void *archive = nullptr;
+    size_t archive_size = 0;
+    REQUIRE(mz_zip_writer_finalize_heap_archive(&writer, &archive, &archive_size));
+    REQUIRE(mz_zip_writer_end(&writer));
+    std::unique_ptr<void, decltype(&mz_free)> archive_owner(archive, mz_free);
+    std::string_view archive_view(static_cast<const char *>(archive), archive_size);
+    auto *bytes = static_cast<mz_uint8 *>(archive);
+
+    auto init_reader = [&](mz_zip_archive &reader) {
+        if (memory_reader)
+            REQUIRE(mz_zip_reader_init_mem(&reader, archive, archive_size, 0));
+        else
+        {
+            reader.m_pIO_opaque = &archive_view;
+            reader.m_pRead = [](void *opaque, mz_uint64 offset, void *buf, size_t size) -> size_t {
+                const auto &view = *static_cast<std::string_view *>(opaque);
+                if (offset > view.size() || size > view.size() - offset)
+                    return 0;
+                memcpy(buf, view.data() + offset, size);
+                return size;
+            };
+            REQUIRE(mz_zip_reader_init(&reader, archive_size, 0));
+        }
+    };
+    auto discard = [](void *, mz_uint64, const void *, size_t n) -> size_t { return n; };
+    std::string extracted(contents.size(), '\0');
+
+    SECTION("corrupt deflate stream")
+    {
+        /* Give the first deflate block the reserved block type 3, so tinfl
+         * rejects the stream. Every extraction path must report it. */
+        const size_t data_ofs = 30 + MZ_READ_LE16(bytes + 26) + MZ_READ_LE16(bytes + 28);
+        REQUIRE(data_ofs < archive_size);
+        bytes[data_ofs] |= 0x06;
+
+        mz_zip_archive reader = {};
+        init_reader(reader);
+
+        CHECK(!mz_zip_reader_extract_to_mem(&reader, 0, extracted.data(), extracted.size(), 0));
+        CHECK(mz_zip_get_last_error(&reader) == MZ_ZIP_DECOMPRESSION_FAILED);
+
+        CHECK(!mz_zip_reader_extract_to_callback(&reader, 0, discard, nullptr, 0));
+        CHECK(mz_zip_get_last_error(&reader) == MZ_ZIP_DECOMPRESSION_FAILED);
+
+        auto *iter = mz_zip_reader_extract_iter_new(&reader, 0, 0);
+        REQUIRE(iter != nullptr);
+        CHECK(mz_zip_reader_extract_iter_read(iter, extracted.data(), extracted.size()) == 0);
+        CHECK(!mz_zip_reader_extract_iter_free(iter));
+        CHECK(mz_zip_get_last_error(&reader) == MZ_ZIP_DECOMPRESSION_FAILED);
+
+        CHECK(!mz_zip_validate_archive(&reader, 0));
+        CHECK(mz_zip_get_last_error(&reader) == MZ_ZIP_DECOMPRESSION_FAILED);
+
+        CHECK(mz_zip_reader_end(&reader));
+
+        mz_zip_error err = MZ_ZIP_NO_ERROR;
+        CHECK(!mz_zip_validate_mem_archive(archive, archive_size, 0, &err));
+        CHECK(err == MZ_ZIP_DECOMPRESSION_FAILED);
+    }
+
+    SECTION("deflate stream longer than the declared size")
+    {
+        /* Shrink the uncompressed size in the central directory by one byte,
+         * so the stream inflates to more than the entry says it holds. */
+        const size_t eocd_ofs = archive_size - 22;
+        REQUIRE(MZ_READ_LE32(bytes + eocd_ofs) == 0x06054b50);
+        mz_uint8 *uncomp_size = bytes + MZ_READ_LE32(bytes + eocd_ofs + 16) + 24;
+        REQUIRE(MZ_READ_LE32(uncomp_size) == contents.size());
+        uncomp_size[0]--;
+
+        mz_zip_archive reader = {};
+        init_reader(reader);
+
+        CHECK(!mz_zip_reader_extract_to_mem(&reader, 0, extracted.data(), extracted.size(), 0));
+        CHECK(mz_zip_get_last_error(&reader) == MZ_ZIP_DECOMPRESSION_FAILED);
+
+        CHECK(!mz_zip_reader_extract_to_callback(&reader, 0, discard, nullptr, 0));
+        CHECK(mz_zip_get_last_error(&reader) == MZ_ZIP_DECOMPRESSION_FAILED);
+
+        CHECK(mz_zip_reader_end(&reader));
+    }
+}
+
 TEST_CASE("Tinfl / tdefl tests")
 {
     SECTION("simple_test1")

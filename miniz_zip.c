@@ -1697,6 +1697,8 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
             }
 #endif /* MINIZ_DISABLE_ZIP_READER_CRC32_CHECKS */
         }
+        else
+            mz_zip_set_error(pZip, MZ_ZIP_DECOMPRESSION_FAILED);
 
         if ((!pZip->m_pState->m_pMem) && (!pUser_read_buf))
             pZip->m_pFree(pZip->m_pAlloc_opaque, pRead_buf);
@@ -1925,6 +1927,8 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
                     status = tinfl_decompress(&inflator, (const mz_uint8 *)pRead_buf + read_buf_ofs, &in_buf_size, (mz_uint8 *)pWrite_buf, pWrite_buf_cur, &out_buf_size, comp_remaining ? TINFL_FLAG_HAS_MORE_INPUT : 0);
                     read_buf_avail -= in_buf_size;
                     read_buf_ofs += in_buf_size;
+                    if (status < 0)
+                        mz_zip_set_error(pZip, MZ_ZIP_DECOMPRESSION_FAILED);
 
                     if (out_buf_size)
                     {
@@ -2202,6 +2206,8 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
                     pState->status = tinfl_decompress(&pState->inflator, (const mz_uint8 *)pState->pRead_buf + pState->read_buf_ofs, &in_buf_size, (mz_uint8 *)pState->pWrite_buf, pWrite_buf_cur, &out_buf_size, pState->comp_remaining ? TINFL_FLAG_HAS_MORE_INPUT : 0);
                     pState->read_buf_avail -= in_buf_size;
                     pState->read_buf_ofs += in_buf_size;
+                    if (pState->status < 0)
+                        mz_zip_set_error(pState->pZip, MZ_ZIP_DECOMPRESSION_FAILED);
 
                     /* Update current output block size remaining */
                     pState->out_blk_remain = out_buf_size;
