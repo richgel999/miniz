@@ -101,6 +101,85 @@ TEST_CASE("ZIP writer reports data descriptor write failures")
         REQUIRE(end_result);
     }
 }
+
+struct allocation_counter
+{
+    int live = 0;
+};
+
+static void *counting_alloc(void *opaque, size_t items, size_t size)
+{
+    auto *counter = static_cast<allocation_counter *>(opaque);
+    void *p = malloc(items * size);
+
+    if (p)
+        counter->live++;
+
+    return p;
+}
+
+static void counting_free(void *opaque, void *address)
+{
+    auto *counter = static_cast<allocation_counter *>(opaque);
+
+    if (address)
+        counter->live--;
+
+    free(address);
+}
+
+static void *counting_realloc(void *opaque, void *address, size_t items, size_t size)
+{
+    auto *counter = static_cast<allocation_counter *>(opaque);
+    void *p = realloc(address, items * size);
+
+    if ((!address) && (p))
+        counter->live++;
+
+    return p;
+}
+
+static size_t reject_local_dir_header(void *opaque, mz_uint64 file_ofs, const void *buffer, size_t size)
+{
+    auto *rejected = static_cast<bool *>(opaque);
+    const auto *bytes = static_cast<const mz_uint8 *>(buffer);
+    (void)file_ofs;
+
+    if ((size == 30) && (bytes[0] == 0x50) && (bytes[1] == 0x4b) && (bytes[2] == 0x03) && (bytes[3] == 0x04))
+    {
+        *rejected = true;
+        return size - 1;
+    }
+
+    return size;
+}
+
+TEST_CASE("ZIP writer frees the compressor when a header write fails")
+{
+    const mz_uint8 contents[] = "contents contents contents";
+    allocation_counter allocations;
+    bool rejected = false;
+    mz_zip_archive zip = {};
+
+    zip.m_pAlloc = counting_alloc;
+    zip.m_pFree = counting_free;
+    zip.m_pRealloc = counting_realloc;
+    zip.m_pAlloc_opaque = &allocations;
+    zip.m_pWrite = reject_local_dir_header;
+    zip.m_pIO_opaque = &rejected;
+    REQUIRE(mz_zip_writer_init(&zip, 0));
+
+    mz_bool result = mz_zip_writer_add_mem(&zip, "memory.txt", contents, sizeof(contents) - 1, MZ_DEFAULT_COMPRESSION);
+    mz_zip_error error = mz_zip_get_last_error(&zip);
+    mz_bool end_result = mz_zip_writer_end(&zip);
+
+    REQUIRE_FALSE(result);
+    REQUIRE(rejected);
+    INFO("last error: " << static_cast<int>(error));
+    REQUIRE(error == MZ_ZIP_FILE_WRITE_FAILED);
+    REQUIRE(end_result);
+    REQUIRE(allocations.live == 0);
+}
 #endif
 
 #ifndef MINIZ_NO_STDIO
