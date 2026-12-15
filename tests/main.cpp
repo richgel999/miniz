@@ -690,6 +690,27 @@ TEST_CASE("PNG writer tests")
         }
     }
 
+    SECTION("Out of range width does not overflow the scanline stride")
+    {
+        /* The bytes per scanline were computed as "w * num_chans" in an int
+         * initializer, before the dimension check rejected the width, so any
+         * width above INT_MAX / num_chans overflowed a signed int on the way
+         * to the NULL return. */
+        uint8_t img[w * h * 4] = { 0 };
+        const int bad_w[] = { 0x20000000, 0x40000000, 0x7FFFFFFF };
+
+        for (size_t i = 0; i < sizeof(bad_w) / sizeof(bad_w[0]); ++i)
+        {
+            INFO("w=" << bad_w[i]);
+            size_t len = 1;
+            REQUIRE(tdefl_write_image_to_png_file_in_memory_ex2(img, bad_w[i], 1, 4, &len, 6, MZ_FALSE, NULL, 0, NULL, 0) == NULL);
+            REQUIRE(len == 0);
+            len = 1;
+            REQUIRE(tdefl_write_image_to_png_file_in_memory(img, bad_w[i], 1, 4, &len) == NULL);
+            REQUIRE(len == 0);
+        }
+    }
+
     SECTION("Maximum image dimensions are accepted")
     {
         const int max_dim = 0xFFFF;

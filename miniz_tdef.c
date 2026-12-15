@@ -1518,12 +1518,14 @@ static MZ_FORCEINLINE void tdefl_find_match(tdefl_compressor *d, mz_uint lookahe
         static const mz_uint s_tdefl_png_num_probes[11] = { 0, 1, 6, 32, 16, 32, 128, 256, 512, 768, 1500 };
         tdefl_compressor *pComp;
         tdefl_output_buffer out_buf;
-        int i, bpl = w * num_chans, y, z = 0;
+        int i, y, z = 0;
+        size_t bpl;
         mz_uint32 c;
         size_t data_start, data_size;
         *pLen_out = 0;
         if (w <= 0 || h <= 0 || w > 0xFFFF || h > 0xFFFF || num_chans < 1 || num_chans > 4)
             return NULL;
+        bpl = (size_t)w * (size_t)num_chans;
         /* Palette (PLTE) and transparency (tRNS) chunks are only supported for indexed (num_chans == 1) images. */
         if (plte_size < 0 || trns_size < 0 || (plte_size > 0 && !pPlte) || (trns_size > 0 && !pTrns))
             return NULL;
@@ -1536,7 +1538,7 @@ static MZ_FORCEINLINE void tdefl_find_match(tdefl_compressor *d, mz_uint lookahe
             return NULL;
         MZ_CLEAR_OBJ(out_buf);
         out_buf.m_expandable = MZ_TRUE;
-        out_buf.m_capacity = 57 + MZ_MAX(64, (1 + bpl) * h);
+        out_buf.m_capacity = 57 + MZ_MAX((size_t)64, (1 + bpl) * (size_t)h);
         if (plte_size > 0)
             out_buf.m_capacity += 12 + plte_size;
         if (trns_size > 0)
@@ -1588,7 +1590,7 @@ static MZ_FORCEINLINE void tdefl_find_match(tdefl_compressor *d, mz_uint lookahe
         for (y = 0; y < h; ++y)
         {
             tdefl_compress_buffer(pComp, &z, 1, TDEFL_NO_FLUSH);
-            tdefl_compress_buffer(pComp, (mz_uint8 *)pImage + (flip ? (h - 1 - y) : y) * bpl, bpl, TDEFL_NO_FLUSH);
+            tdefl_compress_buffer(pComp, (mz_uint8 *)pImage + (size_t)(flip ? (h - 1 - y) : y) * bpl, bpl, TDEFL_NO_FLUSH);
         }
         if (tdefl_compress_buffer(pComp, NULL, 0, TDEFL_FINISH) != TDEFL_STATUS_DONE)
         {
