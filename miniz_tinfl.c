@@ -168,6 +168,10 @@ extern "C"
                 temp = pTree[~temp + ((bit_buf >> code_len++) & 1)];                                                                \
             } while (temp < 0);                                                                                                     \
         }                                                                                                                           \
+        if (code_len == 0)                                                                                                          \
+        {                                                                                                                           \
+            TINFL_CR_RETURN_FOREVER(state_index + 100, TINFL_STATUS_FAILED);                                                        \
+        }                                                                                                                           \
         sym = temp;                                                                                                                 \
         bit_buf >>= code_len;                                                                                                       \
         num_bits -= code_len;                                                                                                       \

@@ -525,6 +525,44 @@ TEST_CASE("Tinfl / tdefl tests")
         REQUIRE(decomp_len == uncomp_len);
         REQUIRE(memcmp(decomp_buf, p, uncomp_len) == 0);
     }
+
+    /* zlib stream with an incomplete Huffman table: an unfilled lookup entry yields
+       code length 0. The slow decode path (near the end of the input) must fail
+       instead of emitting symbol 0 forever without consuming input. */
+    static const uint8_t incomplete_table[] = { 0x78, 0x9c, 0x0d, 0x00, 0x00, 0x00, 0x60, 0x0b, 0x62 };
+
+    SECTION("incomplete_huffman_table_uncompress")
+    {
+        std::vector<uint8_t> out(1024 * 1024);
+        mz_ulong out_len = (mz_ulong)out.size();
+
+        int status = mz_uncompress(out.data(), &out_len, incomplete_table, (mz_ulong)sizeof(incomplete_table));
+
+        REQUIRE(status == MZ_DATA_ERROR);
+    }
+
+    SECTION("incomplete_huffman_table_inflate_stream")
+    {
+        uint8_t out[256];
+        mz_stream stream;
+        memset(&stream, 0, sizeof(stream));
+        REQUIRE(mz_inflateInit(&stream) == MZ_OK);
+        stream.next_in = incomplete_table;
+        stream.avail_in = (unsigned int)sizeof(incomplete_table);
+
+        /* Small output chunks; bounded so that a regression cannot hang the test. */
+        int status = MZ_OK;
+        for (int i = 0; i < 4096 && status == MZ_OK; ++i)
+        {
+            stream.next_out = out;
+            stream.avail_out = (unsigned int)sizeof(out);
+            status = mz_inflate(&stream, MZ_NO_FLUSH);
+        }
+
+        REQUIRE(status == MZ_DATA_ERROR);
+        REQUIRE(stream.total_out == 0);
+        mz_inflateEnd(&stream);
+    }
 }
 
 namespace
