@@ -3435,10 +3435,16 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
             }
 
             if (!mz_zip_writer_create_local_dir_header(pZip, local_dir_header, (mz_uint16)archive_name_size, (mz_uint16)(extra_size + user_extra_data_len), 0, 0, 0, method, bit_flags, dos_time, dos_date))
+            {
+                pZip->m_pFree(pZip->m_pAlloc_opaque, pComp);
                 return mz_zip_set_error(pZip, MZ_ZIP_INTERNAL_ERROR);
+            }
 
             if (pZip->m_pWrite(pZip->m_pIO_opaque, local_dir_header_ofs, local_dir_header, sizeof(local_dir_header)) != sizeof(local_dir_header))
+            {
+                pZip->m_pFree(pZip->m_pAlloc_opaque, pComp);
                 return mz_zip_set_error(pZip, MZ_ZIP_FILE_WRITE_FAILED);
+            }
 
             cur_archive_file_ofs += sizeof(local_dir_header);
 
@@ -3452,7 +3458,10 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
             if (pExtra_data != NULL)
             {
                 if (pZip->m_pWrite(pZip->m_pIO_opaque, cur_archive_file_ofs, extra_data, extra_size) != extra_size)
+                {
+                    pZip->m_pFree(pZip->m_pAlloc_opaque, pComp);
                     return mz_zip_set_error(pZip, MZ_ZIP_FILE_WRITE_FAILED);
+                }
 
                 cur_archive_file_ofs += extra_size;
             }
@@ -3460,12 +3469,21 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         else
         {
             if ((comp_size > MZ_UINT32_MAX) || (cur_archive_file_ofs > MZ_UINT32_MAX))
+            {
+                pZip->m_pFree(pZip->m_pAlloc_opaque, pComp);
                 return mz_zip_set_error(pZip, MZ_ZIP_ARCHIVE_TOO_LARGE);
+            }
             if (!mz_zip_writer_create_local_dir_header(pZip, local_dir_header, (mz_uint16)archive_name_size, (mz_uint16)user_extra_data_len, 0, 0, 0, method, bit_flags, dos_time, dos_date))
+            {
+                pZip->m_pFree(pZip->m_pAlloc_opaque, pComp);
                 return mz_zip_set_error(pZip, MZ_ZIP_INTERNAL_ERROR);
+            }
 
             if (pZip->m_pWrite(pZip->m_pIO_opaque, local_dir_header_ofs, local_dir_header, sizeof(local_dir_header)) != sizeof(local_dir_header))
+            {
+                pZip->m_pFree(pZip->m_pAlloc_opaque, pComp);
                 return mz_zip_set_error(pZip, MZ_ZIP_FILE_WRITE_FAILED);
+            }
 
             cur_archive_file_ofs += sizeof(local_dir_header);
 
@@ -3480,7 +3498,10 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         if (user_extra_data_len > 0)
         {
             if (pZip->m_pWrite(pZip->m_pIO_opaque, cur_archive_file_ofs, user_extra_data, user_extra_data_len) != user_extra_data_len)
+            {
+                pZip->m_pFree(pZip->m_pAlloc_opaque, pComp);
                 return mz_zip_set_error(pZip, MZ_ZIP_FILE_WRITE_FAILED);
+            }
 
             cur_archive_file_ofs += user_extra_data_len;
         }
