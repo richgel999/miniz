@@ -1603,7 +1603,7 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
         cur_file_ofs += (mz_uint64)(MZ_ZIP_LOCAL_DIR_HEADER_SIZE) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-        if ((cur_file_ofs + file_stat.m_comp_size) > pZip->m_archive_size)
+        if ((cur_file_ofs > pZip->m_archive_size) || (file_stat.m_comp_size > pZip->m_archive_size - cur_file_ofs))
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
         if ((flags & MZ_ZIP_FLAG_COMPRESSED_DATA) || (!file_stat.m_method))
@@ -1815,7 +1815,7 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
         cur_file_ofs += (mz_uint64)(MZ_ZIP_LOCAL_DIR_HEADER_SIZE) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-        if ((cur_file_ofs + file_stat.m_comp_size) > pZip->m_archive_size)
+        if ((cur_file_ofs > pZip->m_archive_size) || (file_stat.m_comp_size > pZip->m_archive_size - cur_file_ofs))
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
         /* Decompress the file either directly from memory or from a file input buffer. */
@@ -2057,7 +2057,7 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         }
 
         pState->cur_file_ofs += (mz_uint64)(MZ_ZIP_LOCAL_DIR_HEADER_SIZE) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-        if ((pState->cur_file_ofs + pState->file_stat.m_comp_size) > pZip->m_archive_size)
+        if ((pState->cur_file_ofs > pZip->m_archive_size) || (pState->file_stat.m_comp_size > pZip->m_archive_size - pState->cur_file_ofs))
         {
             mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
             pZip->m_pFree(pZip->m_pAlloc_opaque, pState);
@@ -2430,7 +2430,8 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         if (local_header_filename_len != strlen(file_stat.m_filename))
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
-        if ((local_header_ofs + MZ_ZIP_LOCAL_DIR_HEADER_SIZE + local_header_filename_len + local_header_extra_len + file_stat.m_comp_size) > pZip->m_archive_size)
+        if (((local_header_ofs + MZ_ZIP_LOCAL_DIR_HEADER_SIZE + local_header_filename_len + local_header_extra_len) > pZip->m_archive_size) ||
+            (file_stat.m_comp_size > pZip->m_archive_size - (local_header_ofs + MZ_ZIP_LOCAL_DIR_HEADER_SIZE + local_header_filename_len + local_header_extra_len)))
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
         if (!mz_zip_array_resize(pZip, &file_data_array, MZ_MAX(local_header_filename_len, local_header_extra_len), MZ_FALSE))
@@ -4136,6 +4137,14 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         local_header_comp_size = MZ_READ_LE32(pLocal_header + MZ_ZIP_LDH_COMPRESSED_SIZE_OFS);
         local_header_uncomp_size = MZ_READ_LE32(pLocal_header + MZ_ZIP_LDH_DECOMPRESSED_SIZE_OFS);
         src_archive_bytes_remaining = src_file_stat.m_comp_size + local_header_filename_size + local_header_extra_len;
+
+        /* A zip64 comp_size near 2^64-1 would wrap the sum above (and
+         * the copy loop below would silently copy nothing); the compressed
+         * data must actually fit in the source archive. */
+        if ((cur_src_file_ofs > pSource_zip->m_archive_size) ||
+            (src_archive_bytes_remaining < src_file_stat.m_comp_size) ||
+            (src_archive_bytes_remaining > pSource_zip->m_archive_size - cur_src_file_ofs))
+            return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
         /* Try to find a zip64 extended information field */
         if ((local_header_extra_len) && ((local_header_comp_size == MZ_UINT32_MAX) || (local_header_uncomp_size == MZ_UINT32_MAX)))
