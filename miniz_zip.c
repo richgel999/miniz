@@ -4346,6 +4346,13 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
                 return MZ_FALSE;
             }
 
+            /* The rebuilt block is the new zip64 record plus every other extra record copied from the source entry, which can be more than the 16-bit extra length field can hold. */
+            if (new_ext_block.m_size > MZ_UINT16_MAX)
+            {
+                mz_zip_array_clear(pZip, &new_ext_block);
+                return mz_zip_set_error(pZip, MZ_ZIP_UNSUPPORTED_CDIR_SIZE);
+            }
+
             MZ_WRITE_LE16(new_central_header + MZ_ZIP_CDH_EXTRA_LEN_OFS, new_ext_block.m_size);
 
             if (!mz_zip_array_push_back(pZip, &pState->m_central_dir, new_central_header, MZ_ZIP_CENTRAL_DIR_HEADER_SIZE))
