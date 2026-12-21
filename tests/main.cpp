@@ -727,3 +727,63 @@ TEST_CASE("PNG writer tests")
         }
     }
 }
+
+#ifndef MINIZ_NO_ARCHIVE_WRITING_APIS
+TEST_CASE("ZIP writer rejects a source entry whose rebuilt extra field is too long")
+{
+    /* Copying an entry into a zip64 destination rebuilds its central directory
+     * extra field: a 28-byte zip64 extended-information record is emitted first
+     * and every other extra record from the source entry is appended after it.
+     * A source entry carrying the 65535 bytes of extra data the reader accepts
+     * therefore needs 65563 bytes, which does not fit the 16-bit extra length
+     * field.  Without a check the copy reported success and the length field
+     * wrapped to 27, leaving an archive miniz itself cannot reopen. */
+    const size_t extra_size = GENERATE(size_t(65507), size_t(65508));
+    const bool fits = (extra_size + 28) <= MZ_UINT16_MAX;
+    CAPTURE(extra_size);
+
+    std::vector<char> extra(extra_size, 'x');
+    extra[0] = 0x34;
+    extra[1] = 0x12;
+    extra[2] = static_cast<char>((extra_size - 4) & 0xFF);
+    extra[3] = static_cast<char>(((extra_size - 4) >> 8) & 0xFF);
+
+    mz_zip_archive writer = {};
+    REQUIRE(mz_zip_writer_init_heap(&writer, 0, 0));
+    REQUIRE(mz_zip_writer_add_mem_ex_v2(&writer, "a.txt", "hello", 5, nullptr, 0, MZ_DEFAULT_COMPRESSION, 0, 0, nullptr,
+                                        nullptr, 0, extra.data(), static_cast<mz_uint>(extra.size())));
+    void *archive = nullptr;
+    size_t archive_size = 0;
+    REQUIRE(mz_zip_writer_finalize_heap_archive(&writer, &archive, &archive_size));
+    REQUIRE(mz_zip_writer_end(&writer));
+    std::unique_ptr<void, decltype(&mz_free)> archive_owner(archive, mz_free);
+
+    mz_zip_archive reader = {};
+    REQUIRE(mz_zip_reader_init_mem(&reader, archive, archive_size, 0));
+    REQUIRE(mz_zip_reader_get_num_files(&reader) == 1);
+
+    mz_zip_archive copy = {};
+    REQUIRE(mz_zip_writer_init_heap_v2(&copy, 0, 0, MZ_ZIP_FLAG_WRITE_ZIP64));
+    CHECK(mz_zip_writer_add_from_zip_reader(&copy, &reader, 0) == fits);
+    if (!fits)
+        CHECK(mz_zip_get_last_error(&copy) == MZ_ZIP_UNSUPPORTED_CDIR_SIZE);
+
+    void *copied = nullptr;
+    size_t copied_size = 0;
+    REQUIRE(mz_zip_writer_finalize_heap_archive(&copy, &copied, &copied_size));
+    REQUIRE(mz_zip_writer_end(&copy));
+    std::unique_ptr<void, decltype(&mz_free)> copied_owner(copied, mz_free);
+
+    mz_zip_archive verify = {};
+    REQUIRE(mz_zip_reader_init_mem(&verify, copied, copied_size, 0));
+    CHECK(mz_zip_reader_get_num_files(&verify) == (fits ? 1u : 0u));
+    if (fits)
+    {
+        mz_zip_archive_file_stat stat;
+        REQUIRE(mz_zip_reader_file_stat(&verify, 0, &stat));
+        CHECK(stat.m_uncomp_size == 5);
+    }
+    CHECK(mz_zip_reader_end(&verify));
+    CHECK(mz_zip_reader_end(&reader));
+}
+#endif
