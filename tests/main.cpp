@@ -727,3 +727,25 @@ TEST_CASE("PNG writer tests")
         }
     }
 }
+
+TEST_CASE("tinfl_decompress rejects reserved distance symbols 30 and 31")
+{
+    /* RFC 1951 fixed-Huffman block: len=3 (sym 257), dist sym 30 or 31 (base=0), EOB (sym 256) */
+    const mz_uint8 dist30[] = { 0x03, 0x3e, 0x00 };
+    const mz_uint8 dist31[] = { 0x03, 0x7e, 0x00 };
+    const mz_uint8 *cases[] = { dist30, dist31 };
+    const mz_uint32 modes[] = { 0, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF };
+
+    std::vector<mz_uint8> out(TINFL_LZ_DICT_SIZE, 0xAA);
+    for (mz_uint32 flags : modes)
+    {
+        for (const mz_uint8 *in : cases)
+        {
+            tinfl_decompressor decomp;
+            tinfl_init(&decomp);
+            size_t in_bytes = 3;
+            size_t out_bytes = out.size();
+            REQUIRE(tinfl_decompress(&decomp, in, &in_bytes, out.data(), out.data(), &out_bytes, flags) == TINFL_STATUS_FAILED);
+        }
+    }
+}
