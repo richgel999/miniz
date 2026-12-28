@@ -310,9 +310,16 @@ mz_ulong mz_crc32(mz_ulong crc, const mz_uint8 *ptr, size_t buf_len)
 
     mz_ulong mz_deflateBound(mz_streamp pStream, mz_ulong source_len)
     {
+        mz_ulong extra1, extra2, extra, max_ulong;
         (void)pStream;
         /* This is really over conservative. (And lame, but it's actually pretty tricky to compute a true upper bound given the way tdefl's blocking works.) */
-        return MZ_MAX(128 + (source_len * 110) / 100, 128 + source_len + ((source_len / (31 * 1024)) + 1) * 5);
+        max_ulong = ~(mz_ulong)0;
+        extra1 = (mz_ulong)128 + (source_len / 10);
+        extra2 = (mz_ulong)128 + ((source_len / (31 * 1024)) + 1) * 5;
+        extra = MZ_MAX(extra1, extra2);
+        if (source_len > max_ulong - extra)
+            return max_ulong;
+        return source_len + extra;
     }
 
     int mz_compress2(unsigned char *pDest, mz_ulong *pDest_len, const unsigned char *pSource, mz_ulong source_len, int level)

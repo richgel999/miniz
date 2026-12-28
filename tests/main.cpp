@@ -727,3 +727,36 @@ TEST_CASE("PNG writer tests")
         }
     }
 }
+
+TEST_CASE("mz_deflateBound and mz_compressBound do not overflow")
+{
+    const mz_ulong max_ulong = ~(mz_ulong)0;
+    /* Small and medium values retain exact original bound */
+    REQUIRE(mz_compressBound(0) == 133);
+    REQUIRE(mz_compressBound(1) == 134);
+    REQUIRE(mz_compressBound(49) == 182);
+    REQUIRE(mz_compressBound(50) == 183);
+    REQUIRE(mz_compressBound(39045157UL) == 42949800UL);
+
+    /* Values where (source_len * 110) previously wrapped on 32-bit mz_ulong */
+    REQUIRE(mz_compressBound(39045158UL) >= 39045158UL);
+    REQUIRE(mz_compressBound(39045158UL) == (mz_ulong)39045158UL + (mz_ulong)39045158UL / 10 + 128);
+
+    /* Boundary values near ULONG_MAX must never wrap below source_len */
+    const mz_ulong large_inputs[] = {
+        max_ulong,
+        max_ulong - 1,
+        max_ulong - 128,
+        max_ulong - (max_ulong / 6348),
+        (sizeof(mz_ulong) == 4) ? (mz_ulong)0xfff5ad55UL : (mz_ulong)0xfff5add5e4cb6ae6ULL,
+        (sizeof(mz_ulong) == 4) ? (mz_ulong)0xfff5ad54UL : (mz_ulong)0xfff5add5e4cb6ae5ULL,
+    };
+    for (size_t i = 0; i < sizeof(large_inputs) / sizeof(large_inputs[0]); ++i)
+    {
+        mz_ulong s = large_inputs[i];
+        mz_ulong b = mz_compressBound(s);
+        INFO("sizeof(mz_ulong)=" << sizeof(mz_ulong) << " source_len=" << s << " bound=" << b);
+        REQUIRE(b >= s);
+        REQUIRE(mz_deflateBound(NULL, s) == b);
+    }
+}
