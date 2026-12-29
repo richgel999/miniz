@@ -2197,9 +2197,9 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
                         pState->read_buf_ofs = 0;
                     }
 
-                    /* Perform decompression */
+                    /* Perform decompression. An in-memory archive hands the inflater the whole compressed stream up front, so no more input is coming even though comp_remaining is still nonzero. */
                     in_buf_size = (size_t)pState->read_buf_avail;
-                    pState->status = tinfl_decompress(&pState->inflator, (const mz_uint8 *)pState->pRead_buf + pState->read_buf_ofs, &in_buf_size, (mz_uint8 *)pState->pWrite_buf, pWrite_buf_cur, &out_buf_size, pState->comp_remaining ? TINFL_FLAG_HAS_MORE_INPUT : 0);
+                    pState->status = tinfl_decompress(&pState->inflator, (const mz_uint8 *)pState->pRead_buf + pState->read_buf_ofs, &in_buf_size, (mz_uint8 *)pState->pWrite_buf, pWrite_buf_cur, &out_buf_size, ((pState->comp_remaining) && (!pState->pZip->m_pState->m_pMem)) ? TINFL_FLAG_HAS_MORE_INPUT : 0);
                     pState->read_buf_avail -= in_buf_size;
                     pState->read_buf_ofs += in_buf_size;
 
