@@ -443,6 +443,12 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         }
 #else
         struct tm *tm = localtime(&time);
+        if (!tm)
+        {
+            *pDOS_date = 0;
+            *pDOS_time = 0;
+            return;
+        }
 #endif /* _MSC_VER */
 
         if (tm->tm_year < 80)
